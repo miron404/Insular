@@ -22,6 +22,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
 import com.oasisfeng.android.util.Apps
+import com.oasisfeng.android.widget.Toasts
 import com.oasisfeng.island.api.Api
 import com.oasisfeng.island.notification.NotificationIds
 import com.oasisfeng.island.notification.post
@@ -41,12 +42,16 @@ import java.util.*
 		val data = intent.data; val action = intent.action ?: return; val ssp = data?.schemeSpecificPart ?: return
 		when (action) {
 			ACTION_REFREEZE -> refreeze(context, ssp, intent.getStringArrayListExtra(EXTRA_WATCHING_PERMISSIONS))
+			ACTION_TURN_OFF -> {
+				NotificationIds.IslandAppWatcher.setEnabledByUser(context, false)
+				NotificationIds.IslandAppWatcher.cancelAll(context)
+				Toasts.showLong(context.applicationContext, R.string.prompt_watcher_turned_off) }
 			ACTION_DISMISS  -> NotificationIds.IslandAppWatcher.cancel(context, if ("package" == data.scheme) ssp else data.toString())
 			ACTION_PACKAGE_REMOVED,
 			Intent.ACTION_PACKAGE_FULLY_REMOVED -> NotificationIds.IslandAppWatcher.cancel(context, ssp)
 			DevicePolicies.ACTION_PACKAGE_UNFROZEN ->
 				try {
-					if (NotificationIds.IslandAppWatcher.isBlocked(context)) return
+					if (NotificationIds.IslandAppWatcher.isSuppressed(context)) return
 					val info = context.packageManager.getPackageInfo(ssp, PackageManager.GET_PERMISSIONS)
 					Log.i(TAG, "App is available: $ssp")
 					startWatching(context, info) }
@@ -109,6 +114,7 @@ import java.util.*
 
 		private const val ACTION_REFREEZE = "REFREEZE"
 		private const val ACTION_DISMISS = "DISMISS"
+		private const val ACTION_TURN_OFF = "TURN_OFF"
 		private const val ACTION_REVOKE_PERMISSION = "REVOKE_PERMISSION"
 		private const val EXTRA_WATCHING_PERMISSIONS = "permissions" // ArrayList<String>
 
@@ -128,8 +134,8 @@ import java.util.*
 				setContentTitle(context.getString(R.string.notification_app_watcher_title, appLabel)).setContentText(context.getText(R.string.notification_app_watcher_text))
 				setContentIntent(makePendingIntent(context, ACTION_REFREEZE, "package", pkg) {
 					watchingPermissions?.also { putStringArrayListExtra(EXTRA_WATCHING_PERMISSIONS, it) }})
-				addAction(Notification.Action.Builder(null, context.getText(R.string.action_settings), PendingIntent.getActivity(context, 0,
-					NotificationIds.IslandWatcher.buildChannelSettingsIntent(context), FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE)).build())
+				addAction(Notification.Action.Builder(null, context.getText(R.string.action_turn_off),
+					makePendingIntent(context, ACTION_TURN_OFF, "package", pkg)).build())
 				addAction(Notification.Action.Builder(null, context.getText(R.string.action_dismiss),
 					makePendingIntent(context, ACTION_DISMISS, "package", pkg)).build()) }
 		}

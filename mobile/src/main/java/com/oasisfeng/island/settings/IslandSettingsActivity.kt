@@ -339,15 +339,34 @@ import java.util.Date
             notificationId: NotificationIds, block: (TwoStatePreference.() -> Unit)? = null) {
         setup<TwoStatePreference>(key) {
             if (visible && SDK_INT >= O) {
-                isChecked = ! notificationId.isBlocked(context)
-                setOnPreferenceChangeListener { _, _ -> true.also {
-                    if (context.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                        fragment.requestPermissions(arrayOf(POST_NOTIFICATIONS), 0)
-                    fragment.startActivity(notificationId.buildChannelSettingsIntent(context))
+                isPersistent = false    // State is kept by NotificationIds itself.
+                isChecked = ! notificationId.isSuppressed(context)
+                setOnPreferenceChangeListener { _, value -> true.also {
+                    val enabled = value as Boolean
+                    notificationId.setEnabledByUser(context, enabled)
+                    if (! enabled) notificationId.cancelAll(context)
+                    else if (SDK_INT >= 33 && context.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        fragment.requestPermissions(arrayOf(POST_NOTIFICATIONS), REQUEST_CODE_NOTIFICATION_PERMISSION)
+                    else if (notificationId.isBlocked(context))     // Blocked in system settings, which cannot be reverted by app.
+                        fragment.startActivity(notificationId.buildChannelSettingsIntent(context))
+                    if (notificationId == NotificationIds.IslandWatcher) refreshWatcher(context)
                 }}
             } else remove(this)
             block?.invoke(this)
         }
+    }
+
+    /** Ask Island watcher to re-evaluate its notification (post or cancel) */
+    private fun refreshWatcher(context: Context) {
+        if (SDK_INT < P || Users.isParentProfile()) return
+        context.sendBroadcast(Intent(ACTION_REFRESH_WATCHER).setClassName(context, CLASS_ISLAND_WATCHER))
+    }
+
+    @Deprecated("Deprecated in Java") override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        if (requestCode != REQUEST_CODE_NOTIFICATION_PERMISSION) return super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val activity = activity ?: return
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) return toast(R.string.prompt_notification_permission_required)
+        refreshWatcher(activity)
     }
 
     private fun onIslandRenamed(name: String) {
@@ -430,6 +449,9 @@ private class CertLoadException(@StringRes val prompt: Int, cause: Throwable? = 
 
 private const val INTERACT_ACROSS_PROFILES = "android.permission.INTERACT_ACROSS_PROFILES"
 private const val REQUEST_CODE_INSTALL_CA_CERT = 42
+private const val REQUEST_CODE_NOTIFICATION_PERMISSION = 43
+private const val ACTION_REFRESH_WATCHER = "com.oasisfeng.island.action.REFRESH_WATCHER"     // Handled by IslandWatcher
+private const val CLASS_ISLAND_WATCHER = "com.oasisfeng.island.watcher.IslandWatcher"
 private const val MAX_CERT_FILE_SIZE = 512 * 1024   // Far beyond any X.509 certificate, just to bound the read.
 private const val PEM_HEADER = "-----BEGIN CERTIFICATE-----"
 private const val PEM_FOOTER = "-----END CERTIFICATE-----"

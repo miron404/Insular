@@ -60,7 +60,13 @@ import kotlinx.coroutines.launch
 
 	override fun onReceive(context: Context, intent: Intent) {
 		Log.d(TAG, "onReceive: $intent")
-		if (intent.action !in listOf(Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED,
+		if (intent.action == ACTION_TURN_OFF) {
+			NotificationIds.IslandWatcher.setEnabledByUser(context, false)
+			NotificationIds.IslandWatcher.cancel(context)
+			Toasts.showLong(context.applicationContext, R.string.prompt_watcher_turned_off)
+			return
+		}
+		if (intent.action !in listOf(ACTION_REFRESH,Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED,
 				Intent.ACTION_MY_PACKAGE_REPLACED, NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED,
 				NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED, ACTION_USER_INFO_CHANGED))
 			return
@@ -70,7 +76,7 @@ import kotlinx.coroutines.launch
 		if (! policies.isProfileOwner) return
 		if (intent.action == ACTION_USER_INFO_CHANGED
 			&& intent.getIntExtra(EXTRA_USER_HANDLE, Users.NULL_ID) != Users.currentId()) return
-		if (NotificationIds.IslandWatcher.isBlocked(context)) return
+		if (NotificationIds.IslandWatcher.isSuppressed(context)) return NotificationIds.IslandWatcher.cancel(context)
 
 		if (context.getSystemService<UserManager>()?.isUserUnlocked == false) return    // Not unlocked yet
 //		val canDeactivate = if (SDK_INT >= Q) isParentProfileOwner(context)
@@ -88,8 +94,8 @@ import kotlinx.coroutines.launch
 				else R.string.notification_island_watcher_text_for_deactivate))
 			if (canRestart) addServiceAction(context, R.string.action_restart_island, Intent.ACTION_REBOOT)
 			addServiceAction(context, R.string.action_deactivate_island)
-			addAction(Notification.Action.Builder(null, context.getText(R.string.action_settings), PendingIntent.getActivity(context, 0,
-				NotificationIds.IslandWatcher.buildChannelSettingsIntent(context), FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE)).build()) }
+			addAction(Notification.Action.Builder(null, context.getText(R.string.action_turn_off), PendingIntent.getBroadcast(context, 0,
+				Intent(context, IslandWatcher::class.java).setAction(ACTION_TURN_OFF), FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE)).build()) }
 	}
 
 	private fun Notification.Builder.addServiceAction(context: Context, @StringRes label: Int, action: String? = null) {
@@ -180,4 +186,7 @@ import kotlinx.coroutines.launch
 
 // With shared notification group, app watcher (group child) actually hides Island watcher (group summary), which only shows up if no app watchers.
 internal const val GROUP = "Watcher"
+/** Sent explicitly (from Island settings) to re-evaluate and post / cancel the Island watcher notification. */
+private const val ACTION_REFRESH = "com.oasisfeng.island.action.REFRESH_WATCHER"
+private const val ACTION_TURN_OFF = "com.oasisfeng.island.action.TURN_OFF_WATCHER"
 private const val TAG = "Island.Watcher"

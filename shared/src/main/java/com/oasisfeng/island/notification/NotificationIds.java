@@ -7,7 +7,9 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
@@ -67,6 +69,41 @@ public enum NotificationIds {
 		final NotificationChannel actual_channel = nm.getNotificationChannel(channel.name);
 		return actual_channel != null && actual_channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
 	}
+
+	/** Cancel all notifications (with any tag) posted with this ID. */
+	public void cancelAll(final Context context) {
+		final NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+		if (nm == null) return;
+		final int id = id();
+		try {
+			for (final StatusBarNotification sbn : nm.getActiveNotifications())
+				if (sbn.getId() == id) nm.cancel(sbn.getTag(), id);
+		} catch (final RuntimeException ignored) {}		// Defensive, getActiveNotifications() may fail on some ROMs.
+		nm.cancel(id);
+	}
+
+	/**
+	 * In-app switch, independent of the notification channel state in system settings,
+	 * so that features like watchers can be turned on/off without going to the system notification settings.
+	 */
+	public boolean isEnabledByUser(final Context context) {
+		return getSwitches(context).getBoolean(name(), true);
+	}
+
+	public void setEnabledByUser(final Context context, final boolean enabled) {
+		getSwitches(context).edit().putBoolean(name(), enabled).apply();
+	}
+
+	/** @return whether this notification should not be posted, either turned off in app or blocked in system settings. */
+	public boolean isSuppressed(final Context context) {
+		return ! isEnabledByUser(context) || isBlocked(context);
+	}
+
+	private static SharedPreferences getSwitches(final Context context) {	// Device-protected storage, as some receivers are direct-boot aware.
+		return context.createDeviceProtectedStorageContext().getSharedPreferences(PREFS_SWITCHES, Context.MODE_PRIVATE);
+	}
+
+	private static final String PREFS_SWITCHES = "notification_switches";
 
 	public static boolean isBlockedByApp(final Context context) {
 		final NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
