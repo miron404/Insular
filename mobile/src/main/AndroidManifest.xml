@@ -51,8 +51,10 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:clearTaskOnLaunch="true"
             android:taskAffinity=":shortcut"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask" > <!-- Most important attribute: launchMode="singleTask" -->
+            <!-- Not exported: pinned / dynamic shortcuts are started by launcher via LauncherApps.startShortcut() with the identity of
+                 Island (the publisher), which works for non-exported activity. Exporting it would let any app unfreeze & launch apps. -->
             <intent-filter>
                 <action android:name="com.oasisfeng.island.action.LAUNCH_APP" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -83,12 +85,14 @@
 
         <activity android:name="com.oasisfeng.island.setup.SetupActivity" android:theme="@style/SetupTheme" />
 
+        <!-- It unfreezes and launches apps in Island, thus requires the same permission as Api.ACTION_LAUNCH,
+             and is never BROWSABLE (otherwise any web page could trigger it). -->
         <activity android:name="com.oasisfeng.island.action.FeatureActionActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar"
-                  android:excludeFromRecents="true" android:exported="true">
+                  android:excludeFromRecents="true" android:exported="true"
+                  android:permission="com.oasisfeng.island.permission.LAUNCH_PACKAGE">
             <intent-filter> <!-- Deep-link for App Actions -->
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="island" android:host="feature" />
             </intent-filter>
         </activity>

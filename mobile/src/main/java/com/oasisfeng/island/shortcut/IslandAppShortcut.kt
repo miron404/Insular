@@ -23,6 +23,7 @@ import android.os.Build.VERSION_CODES.O
 import android.os.Build.VERSION_CODES.P
 import android.os.Build.VERSION_CODES.Q
 import android.os.Bundle
+import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
@@ -273,9 +274,15 @@ object IslandAppShortcut {
 
 			private fun launch(context: Context, pkg: String, intent: Intent?): Boolean {
 				if (intent == null) return IslandManager.launchApp(context, pkg, Users.current())
+				// The intent is parsed from shortcut URI and started with the identity of Island, confine it to the target app only.
+				intent.selector = null; intent.clipData = null; intent.`package` = pkg
+				intent.flags = intent.flags and (FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_URI_PERMISSION
+						or FLAG_GRANT_PERSISTABLE_URI_PERMISSION or FLAG_GRANT_PREFIX_URI_PERMISSION).inv()
 				// Entrance activity may not contain CATEGORY_DEFAULT, component must be set in launch intent.
 				val resolve = context.packageManager.resolveActivity(intent, 0)
 					?: return false.also { Log.w(TAG, "Unable to launch $pkg in profile ${Users.currentId()}: $intent") }
+				if (resolve.activityInfo.packageName != pkg || Users.isSameApp(resolve.activityInfo.applicationInfo.uid, Process.myUid()))
+					return false.also { Log.w(TAG, "Refuse to launch ${resolve.activityInfo.name} for shortcut of $pkg") }
 				Log.i(TAG, "Launching $pkg in profile ${Users.currentId()}...")
 				intent.component = ComponentName(resolve.activityInfo.packageName, resolve.activityInfo.name)
 				return try { context.startActivity(intent.addFlags(FLAG_ACTIVITY_NEW_TASK)); true } catch (e: ActivityNotFoundException) {

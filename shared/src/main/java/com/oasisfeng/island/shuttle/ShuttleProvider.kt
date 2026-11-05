@@ -93,6 +93,10 @@ class ShuttleProvider: ContentProvider() {
 	}
 
 	override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+		// The framework never enforces permission for call(), and the closure runs arbitrary code with our privilege.
+		// Only Island itself (in any user) is allowed, regardless of any URI permission granted on this provider.
+		val caller = Binder.getCallingUid()
+		if (! Users.isSameApp(caller, Process.myUid())) throw SecurityException("Shuttle is not accessible by UID $caller")
 		val closure = requireNotNull(extras?.apply { classLoader = Closure::class.java.classLoader }?.getParcelable<Closure>(null)) { "Missing extra" }
 		val result = closure.invoke(context).also { Log.i(TAG, "Call: $method()=$it") }
 		return if (result == null || result == Unit) null else Bundle().apply { put(null, result) }

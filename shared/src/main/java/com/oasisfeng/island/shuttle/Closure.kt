@@ -36,7 +36,7 @@ internal class Closure(private val functionClass: Class<CtxFun<*>>, private val 
 	override fun writeToParcel(dest: Parcel, flags: Int) =
 			dest.run { writeString(functionClass.name); writeArray(variables) }
 	@Suppress("UNCHECKED_CAST") constructor(parcel: Parcel, cl: ClassLoader)
-			: this(cl.loadClass(parcel.readString()) as Class<CtxFun<*>>, parcel.readArray(cl)!!)
+			: this(loadFunctionClass(cl, parcel.readString()), parcel.readArray(cl)!!)
 
 	companion object CREATOR : Parcelable.ClassLoaderCreator<Closure> {
 
@@ -52,5 +52,12 @@ internal class Closure(private val functionClass: Class<CtxFun<*>>, private val 
 				= declaredFields.filter { if (Modifier.isStatic(it.modifiers)) false else { it.isAccessible = true; true }}
 
 		private fun wrapIfNeeded(obj: Any?): Any? = if (obj is Context) null else obj
+
+		/** Only load (without initialization) the class of a function (lambda), never an arbitrary class named in parcel. */
+		@Suppress("UNCHECKED_CAST") private fun loadFunctionClass(cl: ClassLoader, name: String?): Class<CtxFun<*>> {
+			val clazz = Class.forName(requireNotNull(name) { "Missing function class" }, false, cl)
+			require(Function1::class.java.isAssignableFrom(clazz)) { "Not a function: $name" }
+			return clazz as Class<CtxFun<*>>
+		}
 	}
 }

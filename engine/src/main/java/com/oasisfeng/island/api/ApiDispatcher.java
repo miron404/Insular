@@ -1,45 +1,39 @@
 package com.oasisfeng.island.api;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.app.admin.DevicePolicyManager;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.Signature;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Process;
 import android.os.UserHandle;
-import android.util.ArrayMap;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
 
 import com.oasisfeng.island.engine.IslandManager;
 import com.oasisfeng.island.util.DevicePolicies;
-import com.oasisfeng.island.util.Hacks;
-import com.oasisfeng.island.util.Permissions;
 import com.oasisfeng.island.util.Users;
 
 import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static android.content.pm.PackageManager.GET_SIGNATURES;
-import static android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES;
-import static android.os.Build.VERSION.SDK_INT;
-import static android.os.Build.VERSION_CODES.P;
-import static com.oasisfeng.island.util.Permissions.INTERACT_ACROSS_USERS;
+import static android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
+import static android.content.Intent.FLAG_GRANT_PREFIX_URI_PERMISSION;
+import static android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
+import static android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 
 /**
  * Dispatch the API calls.
@@ -70,26 +64,9 @@ class ApiDispatcher {
 
 		Log.d(TAG, "API invoked by " + pkg);
 		if (uid >= 0 && verifyRuntimePermission(context, uid, intent.getAction())) return null;
-
-		// Fallback verification for API v1 clients.
-		final Integer value = sVerifiedCallers.get(pkg);
-		if (value == null) return "Unauthorized client: " + pkg;
-		final int signature_hash = value;
-		if (signature_hash == 0) return null;	// 0 means already verified (cached)
-
-		// Legacy verification is not supported inside Island without INTERACT_ACROSS_USERS on Android P+, due to MATCH_ANY_USER being restricted.
-		try { @SuppressLint("WrongConstant")
-			final PackageInfo pkg_info = context.getPackageManager().getPackageInfo(pkg, GET_SIGNATURES
-				| (SDK_INT < P || Permissions.has(context, INTERACT_ACROSS_USERS) ? Hacks.MATCH_ANY_USER_AND_UNINSTALLED : MATCH_UNINSTALLED_PACKAGES));
-			return verifySignature(pkg, signature_hash, pkg_info);
-		} catch (final PackageManager.NameNotFoundException e) { return "Permission denied or client package not found: " + pkg; }
-	}
-
-	@Nullable private static String verifySignature(final String pkg, final int signature_hash, final PackageInfo pkg_info) {
-		for (final Signature signature : pkg_info.signatures)
-			if (signature.hashCode() != signature_hash) return "Package signature mismatch";
-		sVerifiedCallers.put(pkg, 0);		// No further signature check for this caller in the lifetime of this process.
-		return null;
+		// The legacy API v1 whitelist (verified by Signature.hashCode(), a forgeable 32-bit hash) is removed for security reason.
+		// All clients must hold the corresponding runtime permission now.
+		return "Unauthorized client: " + pkg;
 	}
 
 	private static boolean verifyRuntimePermission(final Context context, final int uid, final String action) {
@@ -155,12 +132,39 @@ class ApiDispatcher {
 		} catch (final URISyntaxException e) {
 			return "Invalid data in intent: " + intent;
 		}
+		final String rejection = sanitizeLaunchTarget(context, target);
+		if (rejection != null) return rejection;
 		if (! (context instanceof Activity)) target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 		try {
 			context.startActivity(target);
 		} catch (final ActivityNotFoundException e) {
 			return e.toString();
 		}
+		return null;
+	}
+
+	/**
+	 * The intent is launched with the identity (and privilege) of Island, thus must be confined to an exported activity of the specified app,
+	 * otherwise it could be abused to reach non-exported components of Island itself (e.g. the silent app installer).
+	 *
+	 * @return null if the target is allowed (component is then explicitly set), or error message.
+	 */
+	private static @Nullable String sanitizeLaunchTarget(final Context context, final Intent target) {
+		target.setSelector(null);
+		target.setClipData(null);
+		target.setFlags(target.getFlags() & ~ (FLAG_GRANT_READ_URI_PERMISSION | FLAG_GRANT_WRITE_URI_PERMISSION
+				| FLAG_GRANT_PERSISTABLE_URI_PERMISSION | FLAG_GRANT_PREFIX_URI_PERMISSION));
+		final ComponentName component = target.getComponent();
+		final String pkg = component != null ? component.getPackageName() : target.getPackage();
+		if (pkg == null) return "Target package must be specified in intent";
+		target.setPackage(pkg);
+
+		final ResolveInfo resolve = context.getPackageManager().resolveActivity(target, 0);
+		if (resolve == null || resolve.activityInfo == null) return "No matching activity for " + target;
+		final ActivityInfo activity = resolve.activityInfo;
+		if (! pkg.equals(activity.packageName) || ! activity.exported || Users.isSameApp(activity.applicationInfo.uid, Process.myUid()))
+			return "Target activity is not allowed: " + activity.packageName + "/" + activity.name;
+		target.setComponent(new ComponentName(activity.packageName, activity.name));
 		return null;
 	}
 
@@ -190,12 +194,6 @@ class ApiDispatcher {
 		} catch (final RuntimeException e) {
 			return "Internal exception: " + e;		// Island might be have been deactivated or not set up yet.
 		}
-	}
-
-	private static final Map<String/* pkg */, Integer/* signature hash */> sVerifiedCallers = new ArrayMap<>(2);
-	static {
-		sVerifiedCallers.put("com.oasisfeng.greenify", -373128424);
-		sVerifiedCallers.put("com.catchingnow.icebox", -502198281);
 	}
 
 	private static final String TAG = "API";
