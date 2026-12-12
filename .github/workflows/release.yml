@@ -76,13 +76,7 @@ jobs:
             echo "APK unexpectedly signed"
             exit 1
           fi
-          if printf '%s\n' "$entries" | grep -Ei '^META-INF/[^/]+\.(RSA|DSA|EC|SF)
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-arm64-v8a-unsigned
-          path: assembly/build/outputs/apk/complete/fdroid/release/*.apk
-          if-no-files-found: error
-; then
+          if printf '%s\n' "$entries" | grep -Ei '^META-INF/[^/]+\.(RSA|DSA|EC|SF)$'; then
             echo "Unexpected signature entries"
             exit 1
           fi
