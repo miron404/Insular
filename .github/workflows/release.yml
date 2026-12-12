@@ -1,67 +1,15 @@
-name: Build release APK
+name: Build unsigned arm64 release APK
 
 on:
   workflow_dispatch: {}
+  push:
+    branches:
+      - 'claude/quirky-hawking-1c3onz'
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
-
-      # Повторяем шаги официального рецепта сборки F-Droid для этого приложения
-      # (metadata/com.oasisfeng.island.fdroid.yml), адаптированные под FOSS/fdroid-флейвор:
-      - name: Strip Google/Firebase config (as in official F-Droid recipe)
-        run: |
-          rm -f assembly/google-services.json
-          rm -f shared/src/main/res/xml/analytics_tracker.xml
-
-      - name: Remove core-google-shortcuts dependency block
-        run: sed -i -e '/core-google-shortcuts/,+2d' mobile/build.gradle
-
-      - name: Bump Gradle heap size
-        run: echo 'org.gradle.jvmargs=-Xmx4096m' >> gradle.properties
-
-      # Debug-сборка в Android Gradle Plugin автоматически подписывается
-      # автосгенерированным debug.keystore, никаких секретов не требуется.
-      #
-      # ВАЖНО: в проекте ДВА productFlavor-измерения (напр. complete/light и fdroid/googlePlay),
-      # поэтому таск сборки — составной. Если сборка упадёт с "task not found" —
-      # сначала выполните: ./gradlew tasks --all | grep -i assemble
-      # и подставьте точное имя вместо assembleCompleteFdroidDebug.
-      - name: Build debug APK
-        run: ./gradlew :assembly:assembleCompleteFdroidDebug --stacktrace
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-apk
-          path: assembly/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
   build-release:
     runs-on: ubuntu-latest
     steps:
@@ -70,6 +18,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -106,7 +55,39 @@ jobs:
       # (see the signingConfigs.release.storeFile.exists() check there). The resulting APK is meant
       # to be signed locally with the release key, outside of CI/GitHub secrets.
       - name: Build unsigned release APK
-        run: ./gradlew :assembly:assembleCompleteFdroidRelease --stacktrace
+        run: ./gradlew :assembly:assembleCompleteFdroidRelease -PunsignedArm64Release --stacktrace
+
+      - name: Verify APK architecture and signing state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find assembly/build/outputs/apk/complete/fdroid/release -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          entries=$(unzip -Z1 "$apk")
+          if printf '%s\n' "$entries" | grep -E '^lib/[^/]+/' | grep -v '^lib/arm64-v8a/'; then
+            echo "Unexpected native ABI"
+            exit 1
+          fi
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          tools=$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -x "$tools"
+          if "$tools" verify "$apk"; then
+            echo "APK unexpectedly signed"
+            exit 1
+          fi
+          if printf '%s\n' "$entries" | grep -Ei '^META-INF/[^/]+\.(RSA|DSA|EC|SF)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-arm64-v8a-unsigned
+          path: assembly/build/outputs/apk/complete/fdroid/release/*.apk
+          if-no-files-found: error
+; then
+            echo "Unexpected signature entries"
+            exit 1
+          fi
+          printf '%s\n' "$entries" | grep '^lib/arm64-v8a/' || echo "No native libraries: APK is ABI-independent"
+          sha256sum "$apk"
 
       - name: Upload unsigned release APK artifact
         uses: actions/upload-artifact@v4
