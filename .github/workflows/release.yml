@@ -61,9 +61,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find assembly/build/outputs/apk/complete/fdroid/release -name '*.apk' -type f)
-          test "${#apks[@]}" -eq 1
+          # Only the CompleteFdroidRelease task was executed on a fresh checkout.
+          # AGP combines flavor dimensions in its output directory name.
+          find assembly/build/outputs/apk -type f -name '*.apk' -print
+          mapfile -t apks < <(find assembly/build/outputs/apk -type f -name '*.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "Expected exactly one APK, found ${#apks[@]}"
+            exit 1
+          fi
           apk="${apks[0]}"
+          echo "Verifying $apk"
           entries=$(unzip -Z1 "$apk")
           if printf '%s\n' "$entries" | grep -E '^lib/[^/]+/' | grep -v '^lib/arm64-v8a/'; then
             echo "Unexpected native ABI"
@@ -82,10 +89,12 @@ jobs:
           fi
           printf '%s\n' "$entries" | grep '^lib/arm64-v8a/' || echo "No native libraries: APK is ABI-independent"
           sha256sum "$apk"
+          mkdir -p "$RUNNER_TEMP/verified-release"
+          cp "$apk" "$RUNNER_TEMP/verified-release/Insular-5.1.4-51509-arm64-unsigned.apk"
 
       - name: Upload unsigned release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-arm64-v8a-unsigned
-          path: assembly/build/outputs/apk/complete/fdroid/release/*.apk
+          path: ${{ runner.temp }}/verified-release/*.apk
           if-no-files-found: error
